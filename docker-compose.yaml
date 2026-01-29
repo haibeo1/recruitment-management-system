@@ -1,0 +1,65 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: RMS
+    environment:
+      SA_PASSWORD: "Password@2025"
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sql_data:/var/opt/mssql
+    networks:
+      - app-network
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "Password@2025" -C -Q "SELECT 1"
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 60s
+
+  recruitment-backend:
+    build: ./backend
+    container_name: recruitment-backend
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:sqlserver://sqlserver:1433;databaseName=RMS;encrypt=true;trustServerCertificate=true
+      - SPRING_DATASOURCE_USERNAME=sa
+      - SPRING_DATASOURCE_PASSWORD=Password@2025
+      - SPRING_FLYWAY_ENABLED=true
+      - SPRING_FLYWAY_CREATE_SCHEMAS=true
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=none
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: on-failure
+    command: >
+      sh -c "
+      echo 'Waiting for SQL Server to be ready...' &&
+      sleep 5 &&
+      /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P Password@2025 -C -Q \"IF DB_ID('RMS') IS NULL CREATE DATABASE RMS\" || echo 'Database RMS already exists or created' &&
+      java -jar /app/backend.jar
+      "
+
+  recruitment-frontend:
+    build: ./frontend/recruitment-frontend 
+    container_name: recruitment-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - REACT_APP_API_BASE_URL=http://recruitment-backend:8080/api
+    depends_on:
+      - recruitment-backend
+    networks:
+      - app-network
+
+volumes:
+  sql_data:
+
+networks:
+  app-network:
+    driver: bridge
